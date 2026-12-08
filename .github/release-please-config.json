@@ -3,6 +3,7 @@
   "bootstrap-sha": "48f5bf8304ec7c5f6d7a49dda9f462f40f85c88e",
   "draft-pull-request": true,
   "draft": true,
+  "always-update": true,
   "packages": {
     ".": {
       "release-type": "simple",
