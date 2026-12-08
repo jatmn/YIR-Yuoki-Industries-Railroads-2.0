@@ -2,7 +2,7 @@
 """Check release versions, build the installable ZIP and extract authored notes.
 
 Player notes and the release date are written by tools/release_metadata.py
-before this command runs. The ZIP is built from those committed files.
+before this command runs. The ZIP and GitHub notes use those committed files.
 """
 import argparse
 import json
@@ -10,8 +10,23 @@ from pathlib import Path
 import re
 
 from package import ROOT, pack, release_source
-from release_metadata import fragment_files, notes_dir, require_stable_dates
+from release_metadata import fragment_files, notes_dir, require_stable_dates, validate_notes
 from validate_package import validate
+
+
+def changelog_section(changelog, version):
+    sections = re.split(r'^-{99}\n', changelog, flags=re.MULTILINE)
+    if sections[0].strip() or len(sections) < 2:
+        raise ValueError('Changelog must begin with the Factorio 99-dash separator')
+    section = sections[1].rstrip('\n')
+    lines = section.splitlines()
+    if not lines or lines[0] != f'Version: {version}':
+        raise ValueError('Newest changelog section must match the release version')
+    if any(line.startswith('Version:') for line in lines[1:]):
+        raise ValueError('Newest changelog section contains another Version header; check separators')
+    if not any(line.startswith('    - ') and line[6:].strip() for line in lines):
+        raise ValueError('Release changelog must contain authored entries')
+    return section
 
 
 def prepare(tag, output):
@@ -27,22 +42,15 @@ def prepare(tag, output):
         raise ValueError('Tag, info.json, Release Please manifest and version file must agree')
     if info['factorio_version'] != '2.1':
         raise ValueError('This release workflow targets Factorio 2.1')
-    if fragment_files(notes_dir(ROOT)):
-        raise ValueError('Finalize and remove player changelog fragments before building a release')
 
     changelog = release_source('changelog.txt').read_text()
-    sections = re.split(r'^-{99}\n', changelog, flags=re.MULTILINE)
-    if sections[0].strip() or len(sections) < 2:
-        raise ValueError('Changelog must begin with the Factorio 99-dash separator')
-    section = sections[1].rstrip('\n')
-    lines = section.splitlines()
-    if not lines or lines[0] != f'Version: {version}':
-        raise ValueError('Newest changelog section must match the release version')
-    if any(line.startswith('Version:') for line in lines[1:]):
-        raise ValueError('Newest changelog section contains another Version header; check separators')
-    if not any(line.startswith('    - ') and line[6:].strip() for line in lines):
-        raise ValueError('Release changelog must contain authored entries')
+    section = changelog_section(changelog, version)
+    validate_notes(changelog, version)
+    # Only the newest section must carry a real YYYY-MM-DD that matches info.json.
+    # Older D.M.YYYY history is left as published.
     require_stable_dates(info, changelog)
+    if fragment_files(notes_dir(ROOT)):
+        raise ValueError('Finalize and remove player changelog fragments before building a release')
     # Preserve historical sections and the authors' wording. GitHub uses a text
     # block because Factorio indentation has a different meaning in Markdown.
     fence = '`' * max(3, max((len(m[0]) + 1 for m in re.finditer(r'`+', section)), default=3))
